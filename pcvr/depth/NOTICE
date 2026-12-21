@@ -1,0 +1,24 @@
+DA3MONO-LARGE ONNX fp16 (unofficial conversion)
+
+This product includes a converted form of the model "DA3MONO-LARGE" (Depth Anything 3),
+https://huggingface.co/depth-anything/DA3MONO-LARGE (revision f465978), with code from
+https://github.com/ByteDance-Seed/Depth-Anything-3 (commit 3d835ec).
+Copyright (c) 2025 ByteDance Ltd. and/or its affiliates.
+Licensed under the Apache License, Version 2.0.
+
+The DINOv2 backbone code included in the original repository is
+Copyright (c) Meta Platforms, Inc. and affiliates, licensed under the Apache License, Version 2.0.
+
+Original paper: "Depth Anything 3: Recovering the visual space from any views",
+Haotong Lin, Sili Chen, Jun Hao Liew, Donny Y. Chen, Zhenyu Li, Guang Shi, Jiashi Feng, Bingyi Kang,
+arXiv:2511.10647.
+
+MODIFICATIONS (Apache License 2.0, section 4(b)):
+The file da3mono_large_fp16_v3.onnx was produced from the original model.safetensors by exporting to ONNX
+(opset 17) with these changes:
+  - weights and internal computation cast to fp16 (input / outputs stay float32); no retraining;
+  - DINOv2 positional embedding resized to the actual patch grid (dynamic input size);
+  - output height / width in the DPT head kept as traced values; x2 upsampling exported as Resize by scale;
+  - the sky post-processing step of the mono model was removed from the graph; the sky probability is
+    returned as a separate output "sky" and is not applied to "depth".
+The original upstream repository does not ship a NOTICE file; this NOTICE is provided by the converter.

@@ -4,6 +4,7 @@ import 'package:get/get.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../config/ui_config.dart';
+import '../widget/pcvr.dart';
 import '../service/windows_service.dart';
 
 mixin WindowWidgetMixin<T extends StatefulWidget> on State<T>, WindowListener {
@@ -113,6 +114,7 @@ mixin WindowWidgetMixin<T extends StatefulWidget> on State<T>, WindowListener {
                         child: Container(constraints: const BoxConstraints(minHeight: UIConfig.desktopTitleBarHeight)),
                       ),
                     ),
+                    Pcvr.button(),
                     WindowCaptionButton.minimize(brightness: titleBarBrightness ?? Theme.of(context).brightness, onPressed: toggleMinimize),
                     if (windowService.isMaximized)
                       WindowCaptionButton.unmaximize(brightness: titleBarBrightness ?? Theme.of(context).brightness, onPressed: windowManager.unmaximize),

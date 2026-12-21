@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'widget/pcvr.dart';
 
 import 'package:desktop_webview_window/desktop_webview_window.dart';
 import 'package:flutter/material.dart';
@@ -105,7 +106,7 @@ List<JHLifeCircleBean> lifeCircleBeans = [
 ];
 
 void main(List<String> args) async {
-  launchArguments = args;
+  launchArguments = args.where((arg) => arg != '--pcvr').toList();
 
   if (GetPlatform.isDesktop && runWebViewTitleBarWidget(args)) {
     return;
@@ -128,11 +129,12 @@ void main(List<String> args) async {
     await bean.initBean();
   }
 
-  runApp(const MyApp());
+  runApp(MyApp(vr: args.contains('--pcvr')));
 }
 
 class MyApp extends StatelessWidget {
-  const MyApp({Key? key}) : super(key: key);
+  final bool vr;
+  const MyApp({Key? key, this.vr = false}) : super(key: key);
 
   @override
   Widget build(BuildContext context) {
@@ -170,7 +172,7 @@ class MyApp extends StatelessWidget {
                   .of(context)
                   .brightness == Brightness.dark ? Brightness.light : Brightness.dark,
             ),
-            child: AppManager(child: child!),
+            child: Platform.isWindows ? Pcvr(autoStart: vr, child: AppManager(child: child!)) : AppManager(child: child!),
           ),
 
       /// enable swipe back feature

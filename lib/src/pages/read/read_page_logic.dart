@@ -132,6 +132,8 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
   final Throttling _thr = Throttling(duration: const Duration(milliseconds: 200));
 
   final int normalPriority = 10000;
+  final _thumbnailRequests = <int, Future<DetailPageInfo>>{};
+  int _pagePriority(int index) => normalPriority + (index - state.readPageInfo.currentImageIndex).abs();
 
   bool inited = false;
   Completer<void> delayInitCompleter = Completer<void>();
@@ -362,17 +364,22 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
     updateSafely(['$parseImageHrefsStateId::$index']);
 
     /// limit the rate of parsing to decrease the lagging of build
-    executor.scheduleTask(normalPriority, () => parseImageHref(index));
+    executor.scheduleTask(_pagePriority(index), () => parseImageHref(index));
   }
 
   Future<void> parseImageHref(int index) async {
     log.trace('Begin to load Thumbnail $index with page size: ${state.thumbnailsCountPerPage}');
 
+    if (state.thumbnails[index] != null) {
+      state.parseImageHrefsStates[index] = LoadingState.idle;
+      updateSafely(['$onlineImageId::$index']);
+      return;
+    }
     int requestPageIndex = index ~/ state.thumbnailsCountPerPage;
 
     DetailPageInfo detailPageInfo;
     try {
-      detailPageInfo = await retry(
+      detailPageInfo = await _thumbnailRequests.putIfAbsent(requestPageIndex, () => retry<DetailPageInfo>(
         () => ehRequest.requestDetailPage(
           galleryUrl: state.readPageInfo.galleryUrl!,
           thumbnailsPageIndex: requestPageIndex,
@@ -381,7 +388,7 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
         maxAttempts: 3,
         retryIf: (e) => e is DioException,
         onRetry: (e) => log.error('Get thumbnails error!', (e as DioException).errorMsg),
-      );
+      ).whenComplete(() { _thumbnailRequests.remove(requestPageIndex); }));
     } on DioException catch (_) {
       state.parseImageHrefErrorMsg = 'parsePageFailed'.tr;
       state.parseImageHrefsStates[index] = LoadingState.error;
@@ -425,7 +432,7 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
     state.parseImageUrlStates[index] = LoadingState.loading;
     updateSafely(['$parseImageUrlStateId::$index']);
 
-    executor.scheduleTask(normalPriority, () => parseImageUrl(index, reParse, reloadKey));
+    executor.scheduleTask(_pagePriority(index), () => parseImageUrl(index, reParse, reloadKey));
   }
 
   Future<void> parseImageUrl(int index, bool reParse, String? reloadKey) async {
@@ -454,9 +461,21 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
       return;
     }
 
+    if (isClosed) return;
     state.images[index] = image;
     state.parseImageUrlStates[index] = LoadingState.success;
     updateSafely(['$onlineImageId::$index']);
+    _prepareNext(index);
+  }
+
+  void _prepareNext(int index) {
+    if (isClosed || state.readPageInfo.mode != ReadMode.online) return;
+    final next = index + 1;
+    if (index == state.readPageInfo.currentImageIndex && readSetting.preloadPageCount.value > 0 &&
+        next < state.images.length && state.images[next] == null && state.thumbnails[next] != null &&
+        state.parseImageUrlStates[next] == LoadingState.idle) {
+      beginToParseImageUrl(next, false);
+    }
   }
 
   Future<GalleryImage> requestImage(int index, bool reParse, String? reloadKey) {
@@ -941,6 +960,9 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
     }
 
     state.readPageInfo.currentImageIndex = index;
+    if (index >= 0 && state.readPageInfo.mode == ReadMode.online) {
+      scheduleMicrotask(() => _prepareNext(index));
+    }
     update([sliderId, pageNoId, thumbnailNoId]);
   }
 

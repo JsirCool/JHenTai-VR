@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'vr_upscale.dart';
+import 'vr_depth.dart';
 
 import 'package:animate_do/animate_do.dart';
 import 'package:extended_image/extended_image.dart';
@@ -353,13 +355,19 @@ class _EHImageState extends State<EHImage> {
       Size(widget.containerWidth ?? double.infinity, widget.containerHeight ?? double.infinity),
     );
 
-    return ExtendedRawImage(
+    final original = ExtendedRawImage(
       image: state.extendedImageInfo?.image,
       height: fittedSizes.destination.height == 0 ? null : fittedSizes.destination.height,
       width: fittedSizes.destination.width == 0 ? null : fittedSizes.destination.width,
       scale: state.extendedImageInfo?.scale ?? 1.0,
       fit: widget.fit,
     );
+    if (!io.Platform.isWindows || !widget.animateOnlyWhenVisible || state.extendedImageInfo == null) return original;
+    final image = state.extendedImageInfo!.image;
+    return DepthPage(image, ValueListenableBuilder<bool>(
+      valueListenable: vrAi,
+      builder: (_, on, __) => on ? VrUpscale(image, original, fittedSizes.destination, widget.fit) : original,
+    ));
   }
 }
 
