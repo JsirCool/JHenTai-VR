@@ -15,6 +15,24 @@ class Gallery {
 
   double rating;
 
+  // Keep search statistics separate from personal star ratings.
+  double? searchRating;
+  int? searchFavorites;
+  bool loadingFavorites = false;
+
+  String? get searchLabel {
+    if (loadingFavorites) {
+      return '♥ …';
+    }
+    if (searchFavorites != null) {
+      return '♥ $searchFavorites';
+    }
+    if (searchRating != null) {
+      return '★ ${searchRating!.toStringAsFixed(2)}';
+    }
+    return null;
+  }
+
   /// unavailable when in ranklist page
   bool hasRated;
 

@@ -81,20 +81,25 @@ class _EHSearchConfigDialogState extends State<EHSearchConfigDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final large = media.size.width >= 600;
     return Dialog(
-      child: Container(
-        height: searchConfig.searchType == SearchType.favorite ? 400 : 500,
-        width: 200,
-        padding: const EdgeInsets.only(top: 24, bottom: 24, left: 12, right: 12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            buildHeader(),
-            Expanded(child: buildBody()),
-          ],
-        ),
-      ),
-    ).enableMouseDrag(withScrollBar: false);
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+        child: MediaQuery(
+          data: large ? media.copyWith(textScaler: TextScaler.linear(media.textScaler.scale(16) / 16 * 1.18)) : media,
+          child: Container(
+            height: searchConfig.searchType == SearchType.favorite ? 510 : 760,
+            width: 560,
+            padding: const EdgeInsets.only(top: 24, bottom: 24, left: 12, right: 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                buildHeader(),
+                Expanded(child: buildBody()),
+              ],
+            ),
+          ),
+        )).enableMouseDrag(withScrollBar: false);
   }
 
   Widget buildHeader() {
@@ -152,6 +157,19 @@ class _EHSearchConfigDialogState extends State<EHSearchConfigDialog> {
                 _buildOnlySearchGalleriesWithTorrentsSwitch(),
                 _buildPageRangeSelector(),
                 _buildRatingSelector(),
+                if (searchConfig.supportsLocalSearch) ...[
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('publishedRange'.tr),
+                    trailing: DropdownButton<SearchWindow>(
+                      value: searchConfig.window,
+                      items: [for (final w in SearchWindow.values) DropdownMenuItem(value: w, child: Text('window_${w.name}'.tr))],
+                      onChanged: (w) => setState(() => searchConfig.window = w!),
+                    ),
+                  ),
+                  if (searchConfig.window != SearchWindow.all) Text('rangeHelp'.tr),
+                  _buildSortSelector(),
+                ],
                 _buildDisableFilterForLanguageSwitch(),
                 _buildDisableFilterForUploaderSwitch(),
                 _buildDisableFilterForTagsSwitch(),
@@ -620,24 +638,32 @@ class _EHSearchConfigDialogState extends State<EHSearchConfigDialog> {
       dense: true,
       contentPadding: EdgeInsets.zero,
       title: Text('minimumRating'.tr, style: const TextStyle(fontSize: 15)),
-      trailing: SizedBox(
-        width: 50,
-        child: DropdownButton<int>(
-          value: searchConfig.minimumRating,
-          elevation: 4,
-          onChanged: (int? newValue) {
-            setState(() {
-              searchConfig.minimumRating = newValue!;
-            });
-          },
-          items: const [
-            DropdownMenuItem(child: Text('1'), value: 1),
-            DropdownMenuItem(child: Text('2'), value: 2),
-            DropdownMenuItem(child: Text('3'), value: 3),
-            DropdownMenuItem(child: Text('4'), value: 4),
-            DropdownMenuItem(child: Text('5'), value: 5),
-          ],
-        ),
+      trailing: DropdownButton<double>(
+        value: searchConfig.minimumRating,
+        menuMaxHeight: 320,
+        onChanged: (value) => setState(() => searchConfig.minimumRating = value!),
+        items: [
+          for (int i = 10; i <= 50; i += searchConfig.supportsLocalSearch ? 1 : 10) DropdownMenuItem(value: i / 10, child: Text((i / 10).toStringAsFixed(1))),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSortSelector() {
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      title: Text('loadedSort'.tr, style: const TextStyle(fontSize: 15)),
+      subtitle: searchConfig.sort == SearchSort.favorites ? Text('favoriteSortHint'.tr) : null,
+      trailing: DropdownButton<SearchSort>(
+        value: searchConfig.sort,
+        onChanged: (value) => setState(() => searchConfig.sort = value!),
+        items: [
+          DropdownMenuItem(value: SearchSort.original, child: Text('default'.tr)),
+          DropdownMenuItem(value: SearchSort.rating, child: Text('highestRating'.tr)),
+          DropdownMenuItem(value: SearchSort.favorites, child: Text('mostFavorites'.tr)),
+          DropdownMenuItem(value: SearchSort.pages, child: Text('mostPages'.tr)),
+        ],
       ),
     );
   }

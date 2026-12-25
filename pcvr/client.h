@@ -9,6 +9,11 @@ struct ClientPipe {
     std::vector<BYTE> nextMap,map;
     bool ready=false;
     ULONGLONG lastClick=0;
+    bool singleDue(ULONGLONG now){
+        if(!lastClick || now-lastClick<=480) return false;
+        lastClick=0;
+        return true;
+    }
     bool doubleClick(ULONGLONG now){
         bool hit=lastClick && now-lastClick<=480;
         lastClick=hit?0:now;
@@ -47,7 +52,8 @@ struct ClientPipe {
                     throw std::runtime_error("Invalid client frame");
                 data.w=header[0]; data.h=header[1];
                 if(header[17]){
-                    std::vector<BYTE> depth(518*518);
+                    if(header[17]!=1 && header[17]!=840 && header[17]!=841) throw std::runtime_error("Invalid map size");
+                    std::vector<BYTE> depth(header[17]==841?840*840+384*384*2*32:header[17]==840?840*840:518*518);
                     for(DWORD pos=0;pos<depth.size();pos+=n){
                         if(!ReadFile(input,depth.data()+pos,DWORD(depth.size()-pos),&n,nullptr)||!n)
                             throw std::runtime_error("Incomplete depth map");

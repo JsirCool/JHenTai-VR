@@ -7,7 +7,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:jhentai/src/widget/vr_depth.dart';
 
 void main() {
-  testWidgets('Real DA3 page inference, visible rectangle and 2D fallback',
+  final sharp = Platform.environment['JHVR_TEST_SHARP'] == '1';
+  final mogeDir = Platform.environment['JHVR_TEST_MOGE'];
+  testWidgets(
+      'Real ${mogeDir == null ? "DA3" : sharp ? "SHARP" : "MoGe-3"} page inference, visible rectangle and 2D fallback',
       (tester) async {
     final key = GlobalKey();
     final image = await tester.runAsync(() async {
@@ -26,18 +29,47 @@ void main() {
                 child: DepthPage(image!, RawImage(image: image))))));
     final box = key.currentContext!.findRenderObject() as RenderBox;
     await tester.runAsync(() async {
-      final p =
-          await Process.start(File('pcvr/depth/DA3.exe').absolute.path, []);
+      if (mogeDir != null) {
+        final dir = Directory(mogeDir).absolute.uri;
+        vrDepth.depthDir = dir;
+        if (sharp) {
+          expect(vrDepth.hasSharp, isTrue);
+          final profile = vrDepth.profile;
+          vrDepth.selectSharp(
+              scene: Platform.environment['JHVR_TEST_GS'] == '1');
+          expect(vrDepth.profile, isNot(profile));
+          final fastProfile = vrDepth.profile;
+          vrDepth.setSharpFast(false);
+          expect(vrDepth.profile, isNot(fastProfile));
+          vrDepth.setSharpFast(Platform.environment['JHVR_ORIGINAL'] != '1');
+        } else if (Platform.environment['JHVR_TEST_G'] == '1') {
+          expect(vrDepth.hasGiant, isTrue);
+          expect(vrDepth.giant, isTrue);
+        } else {
+          vrDepth.configure(useG: false, refine: 3, resolution: 7);
+        }
+        vrDepth.selectMoge(true);
+        expect(vrDepth.useMoge, isTrue);
+      } else {
+        vrDepth.depthDir = Directory('pcvr/depth').absolute.uri;
+      }
       vrDepth.enabled = true;
-      vrDepth.worker = p;
-      vrDepth.stream = StreamIterator(p.stdout);
+      vrDepth.warmup();
       try {
         expect(vrDepth.packet(ByteData(76), box, .32, false).length, 76);
-        for (int i = 0; i < 300 && vrDepth.busy; i++) {
+        for (int i = 0; i < 1200 && vrDepth.busy; i++) {
           await Future<void>.delayed(const Duration(milliseconds: 100));
         }
         final packet = vrDepth.packet(ByteData(76), box, .32, false);
-        expect(packet.length, 76 + 518 * 518);
+        final giant = vrDepth.sideLength == 840;
+        expect(packet.length, 76 + vrDepth.payloadSize);
+        expect(
+            ByteData.sublistView(packet).getUint32(68, Endian.little),
+            vrDepth.gs
+                ? 841
+                : giant
+                    ? 840
+                    : 1);
         expect(packet.buffer.asByteData().getFloat32(48, Endian.little),
             closeTo(.25, .001));
         expect(packet.sublist(76).toSet().length, greaterThan(20));
@@ -50,6 +82,20 @@ void main() {
                 .getFloat32(64, Endian.little),
             0);
       } finally {
+        if (mogeDir != null) {
+          expect(
+              vrDepth.status.value,
+              contains(sharp
+                  ? 'Apple SHARP'
+                  : vrDepth.giant
+                      ? '5/5'
+                      : '3/3'));
+          print(vrDepth.status.value);
+          vrDepth.selectMoge(false);
+          expect(vrDepth.enabled, isTrue);
+          expect(vrDepth.worker, isNull);
+          expect(vrDepth.sent, isNull);
+        }
         vrDepth.stop();
       }
     });

@@ -13,6 +13,8 @@
 #include "refresh.h"
 #include "capture.h"
 #include "color.h"
+#include "splat.h"
+#include <fstream>
 
 void check(XrResult result,const char* call) {
     if(XR_FAILED(result)) throw std::runtime_error(std::string(call)+" ("+std::to_string(result)+")");
@@ -20,6 +22,32 @@ void check(XrResult result,const char* call) {
 #define XR(call) check(call,#call)
 
 struct Reader {
+    SplatPass splats;
+    ComPtr<ID3D11RenderTargetView> flowTarget;
+    ComPtr<ID3D11ShaderResourceView> flowView;
+    float lastSceneView[2][12]{};
+    bool gsFailed=false, directPage=false;
+    void drawScene(int i,const float* data){
+        if(!flowTarget){
+            D3D11_TEXTURE2D_DESC t{};
+            t.Width=t.Height=SplatPass::side;
+            t.MipLevels=t.ArraySize=t.SampleDesc.Count=1;
+            t.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;
+            t.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+            ComPtr<ID3D11Texture2D> tex;
+            checkHR(gpu->CreateTexture2D(&t,nullptr,&tex));
+            checkHR(gpu->CreateShaderResourceView(tex.Get(),nullptr,&flowView));
+            checkHR(gpu->CreateRenderTargetView(tex.Get(),nullptr,&flowTarget));
+        }
+        splats.draw(context.Get(),flowTarget.Get(),data);
+        Bitmap reuse{};
+        reuse.w=size.width;reuse.h=size.height;
+        grade.flow=flowView.Get();
+        try{upload(reuse,true,i?&rightSwap:nullptr,directPage,i?1.f:-1.f);}
+        catch(...){grade.flow=nullptr;throw;}
+        grade.flow=nullptr;
+        memcpy(lastSceneView[i],data,sizeof(lastSceneView[i]));
+    }
     Refresh refresh;
     Capture capture;
     DWORD parent=0;
@@ -53,13 +81,15 @@ struct Reader {
         anchor.orientation=vr::rotation(XMQuaternionMultiply(XMQuaternionRotationRollPitchYaw(XMConvertToRadians(trim),0,0),vr::quat(neutral.orientation)));
     }
     XrActionSet controls{};
-    XrSpace aimSpace[2]{};
+    XrSpace aimSpace[2]{},gripSpace[2]{};
+    XrAction gripPose[2]{};
     XrAction leftAim{},leftTrigger{},grip[2]{};
     vr::Dot dots[2];
     bool diagnostic=false;
     XrAction aim{},leftClick{},menu{},stick{},move{},curve{},reset{},quit{},ratio{},selectAction{};
     ComPtr<ID3D11Device> gpu;
     ComPtr<ID3D11DeviceContext> context;
+    float pixelsPerRad=1200;
     UINT maxW=8192,maxH=8192;
     int64_t format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     bool cylinder=false,plus=false,filter=false;
@@ -102,6 +132,11 @@ struct Reader {
         XR(xrGetSystemProperties(instance,sys,&props));
         maxW=std::min(maxW,props.graphicsProperties.maxSwapchainImageWidth);
         maxH=std::min(maxH,props.graphicsProperties.maxSwapchainImageHeight);
+        XrViewConfigurationView views[2]={{XR_TYPE_VIEW_CONFIGURATION_VIEW},{XR_TYPE_VIEW_CONFIGURATION_VIEW}};
+        uint32_t count=0;
+        if(XR_SUCCEEDED(xrEnumerateViewConfigurationViews(instance,sys,
+                XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,2,&count,views)) && count==2)
+            pixelsPerRad=std::clamp(views[0].recommendedImageRectWidth/1.85f,850.f,1800.f);
         PFN_xrGetD3D11GraphicsRequirementsKHR requirements{};
         XR(xrGetInstanceProcAddr(instance,"xrGetD3D11GraphicsRequirementsKHR",(PFN_xrVoidFunction*)&requirements));
         XrGraphicsRequirementsD3D11KHR req{XR_TYPE_GRAPHICS_REQUIREMENTS_D3D11_KHR};
@@ -151,6 +186,8 @@ struct Reader {
         action(leftTrigger,"left_trigger",XR_ACTION_TYPE_FLOAT_INPUT);
         action(grip[0],"left_grip",XR_ACTION_TYPE_FLOAT_INPUT);
         action(grip[1],"right_grip",XR_ACTION_TYPE_FLOAT_INPUT);
+        action(gripPose[0],"left_grip_pose",XR_ACTION_TYPE_POSE_INPUT);
+        action(gripPose[1],"right_grip_pose",XR_ACTION_TYPE_POSE_INPUT);
         action(aim,"pointer",XR_ACTION_TYPE_POSE_INPUT);
         action(leftClick,"center",XR_ACTION_TYPE_BOOLEAN_INPUT);
         action(menu,"menu",XR_ACTION_TYPE_BOOLEAN_INPUT);
@@ -163,6 +200,8 @@ struct Reader {
         action(reset,"reset",XR_ACTION_TYPE_BOOLEAN_INPUT);
         auto path=[&](const char* p){XrPath x; XR(xrStringToPath(instance,p,&x)); return x;};
         XrActionSuggestedBinding bindings[]={
+            {gripPose[0],path("/user/hand/left/input/grip/pose")},
+            {gripPose[1],path("/user/hand/right/input/grip/pose")},
             {leftAim,path("/user/hand/left/input/aim/pose")},
             {leftTrigger,path("/user/hand/left/input/trigger/value")},
             {grip[0],path("/user/hand/left/input/squeeze/value")},
@@ -208,6 +247,10 @@ struct Reader {
         XR(xrCreateActionSpace(session,&aimInfo,&aimSpace[1]));
         aimInfo.action=leftAim;
         XR(xrCreateActionSpace(session,&aimInfo,&aimSpace[0]));
+        for(int i=0;i<2;i++){
+            aimInfo.action=gripPose[i];
+            XR(xrCreateActionSpace(session,&aimInfo,&gripSpace[i]));
+        }
     }
 
     // Each hand intersects the same surface used by the compositor.
@@ -233,9 +276,7 @@ struct Reader {
         }
         float v=(offset-o.y-t*d.y)*size.width/(width*size.height);
         if(t<=0 || fabsf(u)>.5f || fabsf(v)>.5f) return false;
-        float dx=u+.5f-dot.x,dy=v+.5f-dot.y;
-        float blend=!dot.visible?1.f:1.f-expf(-dt*(85.f+1800.f*sqrtf(dx*dx+dy*dy)));
-        dot.x+=blend*dx;dot.y+=blend*dy;
+        dot.aim(u+.5f,v+.5f,float(size.width)/size.height,dt);
         return true;
     }
 
@@ -308,6 +349,8 @@ struct Reader {
         if(!target || eye>0) extent={int(b.w),int(b.h)};
     }
     void presentPage(Bitmap& b,bool direct){
+        directPage=direct;
+        if(splats.points)splats.dirty=true;
         stereo=grade.strength>0 && grade.depth.Get();
         upload(b,true,nullptr,direct,stereo?-1.f:0.f);
         if(stereo) upload(b,true,&rightSwap,direct,1.f);
@@ -318,10 +361,13 @@ struct Reader {
         const bool live=pages.empty();
         auto client=std::make_shared<ClientPipe>();
         Bitmap screen;
-        bool direct=false,motion=false;
+        vr::SceneCamera camera;
+        bool direct=false,motion=false,panel=false;
         ULONGLONG lastCapture=GetTickCount64(),statsTime=lastCapture;
         ULONGLONG lastSignal=lastCapture,stillDue=lastCapture;
         int frames=0,updates=0;
+        XrTime lastSplat=0;
+        int sceneStride=1;
         if(live){
             makeDots();
             grade.init(gpu.Get());
@@ -336,6 +382,7 @@ struct Reader {
         float angle=1.2f;
         int previous=0,requested=-1;
         std::future<Bitmap> pending;
+        XrTime prevDisplay=0;
         ULONGLONG last=GetTickCount64();
         auto deadline=last+8000;
         int submitted=0;
@@ -343,12 +390,14 @@ struct Reader {
         ULONGLONG settle=0,lastStatus=0;
         vr::Grab grab;
         vr::Click click;
+        vr::PageTurn pageTurn;
         UINT configWidth=0,configDistance=0,configLift=2000;
         bool held[2]{},squeezed[2]{};
         int pointerFrames=0;
         XrTime sampleStart=0;
         bool ready=false,soft=true,ray=true;
-        ULONGLONG adjust=0;
+        bool physicalGrip=false;
+        ULONGLONG adjust=0,nextPadCheck=0;
         std::cout<<"Left/Right: page | Up/Down: size | W/S: distance | I/K: height | C: curve | R: reset | Esc: exit\n";
         for(;;){
             if(smoke && GetTickCount64()>deadline) throw std::runtime_error("No renderable frames within 8 seconds");
@@ -380,7 +429,9 @@ struct Reader {
             XR(xrWaitFrame(session,nullptr,&frame));
             XR(xrBeginFrame(session,nullptr));
             auto now=GetTickCount64();
-            float dt=std::min(.05f,float(now-last)/1000);
+            float dt=std::clamp(float(prevDisplay && frame.predictedDisplayTime>prevDisplay ?
+                frame.predictedDisplayTime-prevDisplay : frame.predictedDisplayPeriod)*1e-9f,.001f,.05f);
+            prevDisplay=frame.predictedDisplayTime;
             last=now;
             if(focused){
                 XrActiveActionSet active{controls,XR_NULL_PATH};
@@ -402,7 +453,8 @@ struct Reader {
                     return b.isActive && b.currentState;
                 };
                 XINPUT_STATE pad{};
-                XInputGetState(0,&pad);
+                if(now>=nextPadCheck && XInputGetState(0,&pad)!=ERROR_SUCCESS)
+                    nextPadCheck=now+1000;
                 auto& g=pad.Gamepad;
                 auto button=[&](int mask){return (g.wButtons&mask)!=0;};
                 auto v=axis.currentState;
@@ -414,7 +466,7 @@ struct Reader {
                         return state;
                     };
                     const auto triggers=std::array{analog(leftTrigger),analog(selectAction)};
-                    XrVector2f sticks[]={left.currentState,v};
+                    XrVector2f sticks[]={left.isActive?left.currentState:XrVector2f{},axis.isActive?v:XrVector2f{}};
                     XrSpaceLocation poses[2]={{XR_TYPE_SPACE_LOCATION},{XR_TYPE_SPACE_LOCATION}};
                     bool valid[2]{},confirm[2]={pressed(reset),pressed(curve)};
                     int before=grab.owner;
@@ -423,20 +475,35 @@ struct Reader {
                                  (poses[i].locationFlags&3)==3;
                         auto squeeze=analog(grip[i]);
                         bool down=squeeze.isActive && squeeze.currentState>(squeezed[i]?.28f:.62f);
-                        if(down && !squeezed[i] && valid[i] && grab.owner<0 && click.owner<0 && !recenter){
-                            grab.begin(i,anchor,poses[i].pose);
-                            settle=0;
-                        }
+                        // Use the grip reference for dragging, not the pointer ray.
+                        // Lock the coordinate system until release, even on a tracking dropout.
+                        if(down && (grab.owner==i || (grab.owner<0 && click.owner<0 && !recenter))){
+                            XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+                            bool tracked=XR_SUCCEEDED(xrLocateSpace(gripSpace[i],space,frame.predictedDisplayTime,&loc))
+                                && (loc.locationFlags&3)==3;
+                            if(grab.owner<0 && !squeezed[i] && (tracked || valid[i])){
+                                physicalGrip=tracked;
+                                grab.begin(i,anchor,tracked?loc.pose:poses[i].pose);
+                                settle=0;
+                            }
+                            if(grab.owner==i){
+                                if(!(physicalGrip?tracked:valid[i]))grab.lost=true;
+                                else {
+                                    auto p=physicalGrip?loc.pose:poses[i].pose;
+                                    if(grab.lost)grab.begin(i,anchor,p);
+                                    grab.update(p,sticks[i],dt,anchor,width,distance);
+                                }
+                            }
+                        }else if(grab.owner==i)grab.owner=-1;
                         squeezed[i]=down;
-                        if(grab.owner==i){
-                            if(!down || !valid[i]) grab.owner=-1;
-                            else grab.update(poses[i].pose,sticks[i],dt,anchor,width,distance);
-                        }
                         held[i]=triggers[i].isActive && triggers[i].currentState>(held[i]?.23f:.49f);
                         confirm[i]|=held[i];
                     }
-                    if(before>=0 && grab.owner<0)
+                    if(before!=grab.owner) std::cout<<"grabbing "<<(grab.owner>=0)<<std::endl;
+                    if(before>=0 && grab.owner<0){
                         std::cout<<"geometry "<<width<<" "<<distance<<std::endl;
+                        if(direct)stillDue=now+90;
+                    }
                     bool blocked=grab.owner>=0 || recenter;
                     for(int i=0;i<2;i++){
                         dots[i].visible=ray && !blocked && valid[i] &&
@@ -451,7 +518,8 @@ struct Reader {
                     int owner=click.poll(confirm[0],confirm[1],dots,blocked);
                     int wheelHand=fabsf(sticks[0].y)>fabsf(sticks[1].y)?0:1;
                     if(!ray) wheelHand=1;
-                    bool wheel=!blocked && fabsf(sticks[wheelHand].y)>.2f && (!ray || dots[wheelHand].visible);
+                    bool reading=(client->config[7]&8)!=0;
+                    bool wheel=!reading && !blocked && fabsf(sticks[wheelHand].y)>.2f && (!ray || dots[wheelHand].visible);
                     int src=owner>=0?owner:prevOwner>=0?prevOwner:wheel?wheelHand:-1;
                     if(src>=0 && dots[src].visible){
                         client->x=dots[src].x;client->y=dots[src].y;
@@ -464,11 +532,16 @@ struct Reader {
                         | ((button(XINPUT_GAMEPAD_LEFT_THUMB)||pressed(leftClick))<<5)
                         | ((button(XINPUT_GAMEPAD_RIGHT_THUMB)||pressed(menu))<<6);
                     int tap=bits&~client->previous;
-                    client->control(!ray && !blocked?sticks[0]:XrVector2f{},wheel?sticks[wheelHand]:XrVector2f{},g,dt,bits,owner>=0);
+                    int turn=pageTurn.poll(sticks,reading && !blocked && !squeezed[0] && !squeezed[1] && !(bits&96));
+                    if(turn) std::cout<<(turn>0?"turn next":"turn prev")<<std::endl;
+                    client->control(!reading && !ray && !blocked?sticks[0]:XrVector2f{},wheel?sticks[wheelHand]:XrVector2f{},g,dt,bits,owner>=0);
                     if(!blocked && (!ray || (!dots[0].visible && !dots[1].visible && pad.dwPacketNumber))){
                         dots[1].x=client->x; dots[1].y=client->y; dots[1].visible=true;
                     }
+                    if(tap&(16|64)) client->lastClick=0;
+                    if(client->singleDue(now)) std::cout<<"settings"<<std::endl;
                     if((tap&16) || ((tap&32) && client->doubleClick(now))){
+                        if(grab.owner>=0)std::cout<<"grabbing 0"<<std::endl;
                         grab.owner=-1;recenter=true;settle=0;offset=0;
                         std::cout<<"centered"<<std::endl;
                     }
@@ -503,9 +576,16 @@ struct Reader {
             }else if(live){
                 dots[0].visible=dots[1].visible=false;
                 grab.owner=click.owner=-1;
+                client->lastClick=0;
                 if(client->previous) client->control({},{},{},0,0);
             }
-            if(live && client->take(screen)){
+            // Recompute on resize, not from noisy per-frame head tracking.
+            auto updateFilter=[&](){
+                grade.angularPixel=soft?distance/(width*pixelsPerRad):0.f;
+            };
+            // Reproject the existing layer every XR frame during a grab.
+            // Leave image upload and depth changes in the latest-frame mailbox.
+            if(live && grab.owner<0 && client->take(screen)){
                 auto c=client->config;
                 // An in-flight desktop frame must never undo a hand movement.
                 if(grab.owner<0){
@@ -520,7 +600,12 @@ struct Reader {
                 }
                 if(centerRequest!=c[6]){centerRequest=c[6];recenter=true;settle=0;offset=0;grab.owner=-1;}
                 soft=c[7]&1;ray=c[7]&2;
-                grab.damping=std::clamp(float(c[7]>>8)/100.f,0.f,1.f);
+                grade.cooling=float((c[7]>>4)&15)/15.f;
+                updateFilter();
+                bool wasPanel=panel;
+                panel=(c[7]&65536)!=0;
+                if(wasPanel!=panel){motion=false;lastSignal=0;stillDue=now+40;}
+                grab.damping=std::clamp(float((c[7]>>8)&255)/100.f,0.f,1.f);
                 for(int i=0;i<4;i++) grade.levels[i]=std::clamp(c[8+i]*.001f,0.f,2.f);
                 float calibration=0,newStrength=0;
                 memcpy(&calibration,c+18,4);
@@ -528,11 +613,31 @@ struct Reader {
                 memcpy(grade.page,c+12,16);
                 memcpy(&newStrength,c+16,4);
                 bool depthChange=!client->map.empty() || newStrength!=grade.strength;
-                if(!client->map.empty()) grade.setDepth(gpu.Get(),client->map.data());
+                if(!client->map.empty()){
+                    grade.setDepth(gpu.Get(),client->map.data(),client->map.size()>=840*840?840:518);
+                    try{
+                        bool hasScene=client->map.size()==840*840+SplatPass::count*32;
+                        splats.load(gpu.Get(),hasScene && !gsFailed ? client->map.data()+840*840 : nullptr);
+                        if(hasScene) std::cout<<"scene "<<(splats.points ? "ready":"fallback")<<std::endl;
+                    }catch(const std::exception&){gsFailed=true;std::cout<<"scene fallback"<<std::endl;}
+                }
                 grade.strength=std::clamp(newStrength,0.f,1.f);
-                if(depthChange) stillDue=now+250;
+                // Request a high-resolution snapshot promptly on reading pages.
+                // Browsing and settings keep their own motion thresholds.
+                const bool pageView=(c[7]&8)!=0;
+                if(depthChange) stillDue=now+(pageView?90:250);
+                if(panel){grade.strength=0;grade.levels[3]=0;}
                 if(c[7]&4){
-                    lastSignal=now;
+                    if(panel){
+                        // Keep one supersampled source for settings, even when the
+                        // underlying Flutter window changes between two stills.
+                        if(!stillDue || stillDue>now+80)stillDue=now+40;
+                    }else {
+                        lastSignal=now;
+                        // A final Flutter paint (e.g. SR completion) can arrive
+                        // after WGC has stopped producing fresh frames.
+                        if(pageView && !stillDue)stillDue=now+90;
+                    }
                 }else{
                     if(!direct || !motion){
                         presentPage(screen,false);
@@ -542,20 +647,27 @@ struct Reader {
                     if(!direct) std::cout<<"frame "<<std::min(maxW,maxH)<<std::endl;
                 }
             }
-            if(direct && screen.w){
+            if(live && soft && grab.owner<0 && grade.angularPixel>0 &&
+               fabs(distance/(width*pixelsPerRad)-grade.angularPixel)>grade.angularPixel*.03f){
+                updateFilter();
+                if(direct) stillDue=now+120;
+            }
+            if(direct && screen.w && grab.owner<0){
                 try {
                     bool fresh=capture.poll(gpu.Get(),context.Get(),float(screen.w)/screen.h);
                     if(fresh) lastCapture=now;
-                    motion=now-lastSignal<240 && now-lastCapture<240;
-                    if(fresh && motion){
+                    const bool readingPage=(client->config[7]&8)!=0;
+                    const ULONGLONG settleMs=readingPage?85:240;
+                    motion=!panel && now-lastSignal<settleMs && now-lastCapture<settleMs;
+                    if(fresh && motion && grab.owner<0){
                             presentPage(screen,true);
                         updates++;
-                        stillDue=now+250;
+                        stillDue=now+(readingPage?90:250);
                     }
                     // WGC normally stops producing frames when a window is idle.
-                    if(!motion && stillDue && now>=stillDue){
+                    if(grab.owner<0 && !motion && stillDue && now>=stillDue){
                         std::cout<<"still "<<std::min(maxW,maxH)<<std::endl;
-                        stillDue=now+1500;
+                        stillDue=panel?0:now+1500;
                     }
                     if(!capture.w && now-lastCapture>2200) throw std::runtime_error("No initial GPU frame");
                 }catch(...){
@@ -590,7 +702,7 @@ struct Reader {
             end.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
             XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
             XrCompositionLayerCylinderKHR arc{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
-            const XrCompositionLayerBaseHeader* layers[4]{};
+            const XrCompositionLayerBaseHeader* layers[6]{};
             XrCompositionLayerQuad rightQuad{};
             XrCompositionLayerCylinderKHR rightArc{};
             XrCompositionLayerQuad cursors[2]={{XR_TYPE_COMPOSITION_LAYER_QUAD},{XR_TYPE_COMPOSITION_LAYER_QUAD}};
@@ -626,6 +738,41 @@ struct Reader {
                     rightQuad.subImage.swapchain=rightArc.subImage.swapchain=rightSwap;
                     layers[end.layerCount++]=curved?(XrCompositionLayerBaseHeader*)&rightArc:(XrCompositionLayerBaseHeader*)&rightQuad;
                 }
+                if(live && stereo && grade.strength>0 && splats.points && !gsFailed && grab.owner<0 && !motion && !directPage && grade.still){
+                    XrViewLocateInfo info{XR_TYPE_VIEW_LOCATE_INFO};
+                    info.displayTime=frame.predictedDisplayTime;info.space=space;
+                    info.viewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+                    XrViewState state{XR_TYPE_VIEW_STATE};
+                    XrView eyes[2]={{XR_TYPE_VIEW},{XR_TYPE_VIEW}};
+                    uint32_t n=0;
+                    if(XR_SUCCEEDED(xrLocateViews(session,&info,&state,2,&n,eyes)) && n==2 &&
+                       (state.viewStateFlags&XR_VIEW_STATE_POSITION_VALID_BIT)){
+                        try{
+                            using namespace DirectX;
+                            XrVector3f local[2];
+                            for(int i=0;i<2;i++)local[i]=vr::xyz(XMVector3Rotate(
+                                vr::vec(eyes[i].pose.position)-vr::vec(anchor.position),
+                                XMQuaternionConjugate(vr::quat(anchor.orientation))));
+                            camera.update(local[0],local[1],dt,!lastSplat || frame.predictedDisplayTime-lastSplat>1000000000 && splats.dirty);
+                            float data[2][12]{};
+                            bool change=false;
+                            for(int i=0;i<2;i++){
+                                auto eye=camera.eye(i);
+                                float next[12]={grade.page[0],grade.page[1],grade.page[2],grade.page[3],
+                                    std::clamp(eye.x,-.20f,.20f),std::clamp(offset-eye.y,-.20f,.20f),std::clamp(eye.z,-.25f,.25f),
+                                    grade.strength,visibleWidth,visibleWidth/aspect,distance,0};
+                                memcpy(data[i],next,sizeof(next));
+                                for(int j=0;j<12;j++)change|=fabsf(lastSceneView[i][j]-next[j])>((j>=4 && j<=6)?.0003f:.00001f);
+                            }
+                            if(splats.dirty || ((change || diagnostic) && frame.predictedDisplayTime-lastSplat>=
+                                frame.predictedDisplayPeriod*sceneStride-100000)){
+                                for(int i=0;i<2;i++)drawScene(i,data[i]);
+                                lastSplat=frame.predictedDisplayTime;
+                            }
+                            splats.dirty=false;
+                        }catch(const std::exception&){gsFailed=true;std::cout<<"scene fallback"<<std::endl;}
+                    }
+                }
                 if(live) for(int i=0;i<2;i++){
                     if(diagnostic){
                         dots[i].visible=true;
@@ -639,19 +786,25 @@ struct Reader {
             XR(xrEndFrame(session,&end));
             if(live && end.layerCount) frames++;
             if(live && now-statsTime>=1500){
-                float hz=0;
-                if(refresh.current) refresh.current(session,&hz);
+                // VDXR can advertise 144 Hz while pacing xrWaitFrame at 72 Hz.
+                float advertised=0;
+                if(refresh.current)refresh.current(session,&advertised);
+                float hz=frame.predictedDisplayPeriod>0?1e9f/float(frame.predictedDisplayPeriod):advertised;
                 float scale=1000.f/float(now-statsTime);
+                if(splats.points && hz>0){
+                    if(frames*scale<hz*.94f)sceneStride=std::min(3,sceneStride+1);
+                    else if(frames*scale>hz*.985f)sceneStride=std::max(1,sceneStride-1);
+                }
                 std::cout<<"stats "<<int(hz+.5f)<<" "<<int(frames*scale+.5f)<<" "
-                         <<int(updates*scale+.5f)<<" "<<direct<<" "<<motion<<" "<<capture.w<<" "<<capture.h<<std::endl;
+                         <<int(updates*scale+.5f)<<" "<<direct<<" "<<motion<<" "<<capture.w<<" "<<capture.h<<" "<<int(advertised+.5f)<<std::endl;
                 statsTime=now;updates=frames=0;
             }
-            if(diagnostic && end.layerCount==(stereo?4:3)){
+            if(diagnostic && end.layerCount>=(stereo?4u:3u)){
                 if(stereo && !pointerFrames) std::cout<<"stereo "<<(curved?"arc":"quad")<<std::endl;
                 if(!sampleStart) sampleStart=frame.predictedDisplayTime;
                 pointerFrames++;
                 if(frame.predictedDisplayTime-sampleStart>=1000000000){
-                    std::cout<<"cursor_frames "<<pointerFrames<<" period_ns "<<frame.predictedDisplayPeriod<<std::endl;
+                    std::cout<<"layers "<<end.layerCount<<" stride "<<sceneStride<<" cursor_frames "<<pointerFrames<<" period_ns "<<frame.predictedDisplayPeriod<<std::endl;
                     pointerFrames=0;sampleStart=0;
                 }
             }
@@ -676,11 +829,65 @@ int wmain(int argc,wchar_t** argv){
     try{
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         checkHR(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED));
+        if(argc==3 && std::wstring(argv[1])==L"--test-splats"){
+            ComPtr<ID3D11Device> dev;
+            ComPtr<ID3D11DeviceContext> ctx;
+            checkHR(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&dev,nullptr,&ctx));
+            SplatPass sp;
+            std::ifstream file(argv[2],std::ios::binary);
+            std::vector<BYTE> raw(SplatPass::count*32);
+            file.seekg(840*840);
+            if(!file.read((char*)raw.data(),raw.size()))return 1;
+            sp.load(dev.Get(),raw.data());
+            D3D11_TEXTURE2D_DESC t{};
+            t.Width=t.Height=sp.side;t.Format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+            t.SampleDesc.Count=t.MipLevels=t.ArraySize=1;t.BindFlags=D3D11_BIND_RENDER_TARGET;
+            ComPtr<ID3D11Texture2D> out,read;
+            checkHR(dev->CreateTexture2D(&t,nullptr,&out));
+            ComPtr<ID3D11RenderTargetView> target;
+            checkHR(dev->CreateRenderTargetView(out.Get(),nullptr,&target));
+            t.BindFlags=0;t.Usage=D3D11_USAGE_STAGING;t.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+            checkHR(dev->CreateTexture2D(&t,nullptr,&read));
+            std::vector<UINT> prev(sp.side*sp.side);
+            for(float x:{-.032f,.032f,.12f}){
+                float data[12]={0,0,1,1,x,0,0,.65f,1,1,1,0};
+                D3D11_QUERY_DESC qd{D3D11_QUERY_TIMESTAMP_DISJOINT,0};
+                ComPtr<ID3D11Query> dis,startTime,endTime;
+                checkHR(dev->CreateQuery(&qd,&dis));qd.Query=D3D11_QUERY_TIMESTAMP;
+                checkHR(dev->CreateQuery(&qd,&startTime));checkHR(dev->CreateQuery(&qd,&endTime));
+                auto start=GetTickCount64();
+                for(int i=0;i<40;i++){
+                    if(i==36){ctx->Begin(dis.Get());ctx->End(startTime.Get());}
+                    sp.draw(ctx.Get(),target.Get(),data);
+                    if(i==36){ctx->End(endTime.Get());ctx->End(dis.Get());}
+                }
+                ctx->CopyResource(read.Get(),out.Get());
+                D3D11_MAPPED_SUBRESOURCE m{};
+                checkHR(ctx->Map(read.Get(),0,D3D11_MAP_READ,0,&m));
+                UINT64 a=0,b=0;D3D11_QUERY_DATA_TIMESTAMP_DISJOINT freq{};
+                if(ctx->GetData(dis.Get(),&freq,sizeof(freq),0)==S_OK && !freq.Disjoint &&
+                   ctx->GetData(startTime.Get(),&a,sizeof(a),0)==S_OK && ctx->GetData(endTime.Get(),&b,sizeof(b),0)==S_OK)
+                   std::cout<<"GPU ms "<<1000.*(b-a)/freq.Frequency<<" ";
+                std::cout<<"ms/view "<<(GetTickCount64()-start)/40.f;
+                int changed=0,filled=0;
+                for(UINT y=0;y<sp.side;y++)for(UINT j=0;j<sp.side;j++){
+                    UINT pixel=((UINT*)((BYTE*)m.pData+y*m.RowPitch))[j];
+                    auto& p=prev[y*sp.side+j];changed+=p!=pixel;filled+=(pixel>>24)>32;p=pixel;
+                }
+                ctx->Unmap(read.Get(),0);
+                std::cout<<" filled "<<filled<<" changed "<<changed<<std::endl;
+                if(changed<500 || filled<sp.side*sp.side/2)return 1;
+            }
+            return 0;
+        }
+        if(argc==2 && std::wstring(argv[1])==L"--test-filter") return testFilter();
         if(argc==2 && std::wstring(argv[1])==L"--test-center"){
             ClientPipe pad;
             if(pad.doubleClick(1000) || !pad.doubleClick(1480) || pad.doubleClick(1700) ||
                pad.doubleClick(2181) || !pad.doubleClick(2300)) return 1;
-            std::cout<<"Double click OK"<<std::endl;
+            if(pad.singleDue(3000) || pad.doubleClick(3100) || pad.singleDue(3580) ||
+               !pad.singleDue(3581) || pad.singleDue(3582)) return 1;
+            std::cout<<"Single and double click OK"<<std::endl;
             return 0;
         }
         if(argc==1){

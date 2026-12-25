@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'vr_upscale.dart';
 import 'vr_depth.dart';
+import 'vr_work.dart';
 
 import 'package:animate_do/animate_do.dart';
 import 'package:extended_image/extended_image.dart';
@@ -364,10 +365,11 @@ class _EHImageState extends State<EHImage> {
     );
     if (!io.Platform.isWindows || !widget.animateOnlyWhenVisible || state.extendedImageInfo == null) return original;
     final image = state.extendedImageInfo!.image;
+    final src=vrImageSource(widget.galleryImage);
     return DepthPage(image, ValueListenableBuilder<bool>(
       valueListenable: vrAi,
-      builder: (_, on, __) => on ? VrUpscale(image, original, fittedSizes.destination, widget.fit) : original,
-    ));
+      builder: (_, on, __) => on ? VrUpscale(image, original, fittedSizes.destination, widget.fit,src) : original,
+    ),source:src);
   }
 }
 
@@ -546,4 +548,10 @@ class _GateExtendedNetworkImageProvider extends network_image_io.ExtendedNetwork
     final ui.Codec codec = await super.instantiateImageCodec(data, decode);
     return codec.frameCount > 1 ? _PausableCodec(codec, gate) : codec;
   }
+}
+
+VrSource vrImageSource(GalleryImage image){
+  if(image.path!=null) return VrSource(DownloadPathResolver.computeImageDownloadAbsolutePathFromRelativePath(image.path!),true);
+  final u=Uri.parse(image.url);
+  return VrSource(u.host=='s.exhentai.org'?u.replace(host:'ehgt.org').toString():image.url,false,image.imageHash);
 }

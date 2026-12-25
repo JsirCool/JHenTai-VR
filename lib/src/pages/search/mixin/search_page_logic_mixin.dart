@@ -263,6 +263,9 @@ mixin SearchPageLogicMixin on BasePageLogic {
   }
 
   @override
+  bool get allowLocalSort => state.redirectUrl == null && super.allowLocalSort;
+
+  @override
   Future<GalleryPageInfo> getGalleryPage({String? prevGid, String? nextGid, DateTime? seek}) {
     if (state.redirectUrl == null) {
       return super.getGalleryPage(prevGid: prevGid, nextGid: nextGid, seek: seek);

@@ -142,9 +142,9 @@ class _AppManagerState extends State<AppManager> with WidgetsBindingObserver {
       return;
     }
     if (PlatformDispatcher.instance.platformBrightness == Brightness.light) {
-      Get.rootController.theme = ThemeConfig.theme(styleSetting.lightThemeColor.value, Brightness.light);
+      Get.rootController.theme = ThemeConfig.theme(styleSetting.lightThemeColor.value, Brightness.light, surface: styleSetting.desktopSurface.value);
     } else {
-      Get.rootController.darkTheme = ThemeConfig.theme(styleSetting.darkThemeColor.value, Brightness.dark);
+      Get.rootController.darkTheme = ThemeConfig.theme(styleSetting.darkThemeColor.value, Brightness.dark, surface: styleSetting.desktopSurface.value);
     }
 
     Get.rootController.updateSafely();

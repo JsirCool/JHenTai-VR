@@ -141,8 +141,8 @@ class MyApp extends StatelessWidget {
     Widget app = GetMaterialApp(
       title: 'JHenTai',
       themeMode: styleSetting.themeMode.value,
-      theme: ThemeConfig.theme(styleSetting.lightThemeColor.value, Brightness.light),
-      darkTheme: ThemeConfig.theme(styleSetting.darkThemeColor.value, Brightness.dark),
+      theme: ThemeConfig.theme(styleSetting.lightThemeColor.value, Brightness.light, surface: styleSetting.desktopSurface.value),
+      darkTheme: ThemeConfig.theme(styleSetting.darkThemeColor.value, Brightness.dark, surface: styleSetting.desktopSurface.value),
 
       localizationsDelegates: const [
         GlobalMaterialLocalizations.delegate,

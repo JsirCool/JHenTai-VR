@@ -2,6 +2,24 @@ import 'package:jhentai/src/consts/eh_consts.dart';
 import 'package:jhentai/src/database/database.dart';
 import 'package:json_annotation/json_annotation.dart';
 
+enum SearchWindow {
+  all(0, 0),
+  week(0, 7),
+  month(0, 30),
+  twoMonths(0, 60),
+  quarter(0, 90),
+  previous(30, 60),
+  earlier(60, 90);
+
+  final int skip, days;
+  const SearchWindow(this.skip, this.days);
+  DateTime end(DateTime utc) => DateTime.utc(utc.year, utc.month, utc.day + 1 - skip);
+  DateTime start(DateTime utc) => DateTime.utc(utc.year, utc.month, utc.day + 1 - days);
+  bool contains(DateTime day, DateTime utc) => this == all || (!day.isBefore(start(utc)) && day.isBefore(end(utc)));
+}
+
+enum SearchSort { original, rating, favorites, pages }
+
 enum SearchType {
   gallery,
   popular,
@@ -38,7 +56,12 @@ class SearchConfig {
   int? pageAtLeast;
   int? pageAtMost;
 
-  int minimumRating = 1;
+  double minimumRating = 1;
+  SearchWindow window = SearchWindow.all;
+  SearchSort sort = SearchSort.original;
+
+  bool get supportsLocalSearch => searchType == SearchType.gallery || searchType == SearchType.watched;
+  bool get needsRatings => supportsLocalSearch && (minimumRating % 1 != 0 || sort == SearchSort.rating);
 
   bool disableFilterForLanguage = false;
   bool disableFilterForUploader = false;
@@ -67,6 +90,8 @@ class SearchConfig {
     this.pageAtLeast,
     this.pageAtMost,
     this.minimumRating = 1,
+    this.window = SearchWindow.all,
+    this.sort = SearchSort.original,
     this.disableFilterForLanguage = false,
     this.disableFilterForUploader = false,
     this.disableFilterForTags = false,
@@ -93,6 +118,8 @@ class SearchConfig {
     this.pageAtLeast,
     this.pageAtMost,
     this.minimumRating = 1,
+    this.window = SearchWindow.all,
+    this.sort = SearchSort.original,
     this.disableFilterForLanguage = false,
     this.disableFilterForUploader = false,
     this.disableFilterForTags = false,
@@ -111,7 +138,7 @@ class SearchConfig {
     includeAsianPorn = true;
     includeMisc = true;
   }
-  
+
   void disableAllCategories() {
     includeDoujinshi = false;
     includeManga = false;
@@ -170,8 +197,8 @@ class SearchConfig {
         params['f_spt'] = pageAtMost;
       }
 
-      if (minimumRating > 1) {
-        params['f_srdd'] = minimumRating;
+      if (minimumRating.floor() > 1) {
+        params['f_srdd'] = minimumRating.floor();
       }
 
       if (disableFilterForLanguage) {
@@ -282,7 +309,9 @@ class SearchConfig {
       onlyShowGalleriesWithTorrents: json["onlyShowGalleriesWithTorrents"],
       pageAtLeast: json["pageAtLeast"],
       pageAtMost: json["pageAtMost"],
-      minimumRating: json["minimumRating"],
+      minimumRating: (json["minimumRating"] as num?)?.toDouble() ?? 1,
+      window: SearchWindow.values.firstWhere((v) => v.name == json["window"], orElse: () => SearchWindow.all),
+      sort: SearchSort.values.firstWhere((v) => v.name == json["sort"], orElse: () => SearchSort.original),
       disableFilterForLanguage: json["disableFilterForLanguage"],
       disableFilterForUploader: json["disableFilterForUploader"],
       disableFilterForTags: json["disableFilterForTags"],
@@ -311,6 +340,8 @@ class SearchConfig {
       "pageAtLeast": pageAtLeast,
       "pageAtMost": pageAtMost,
       "minimumRating": minimumRating,
+      "sort": sort.name,
+      "window": window.name,
       "disableFilterForLanguage": disableFilterForLanguage,
       "disableFilterForUploader": disableFilterForUploader,
       "disableFilterForTags": disableFilterForTags,
@@ -337,7 +368,9 @@ class SearchConfig {
     bool? onlyShowGalleriesWithTorrents,
     int? pageAtLeast,
     int? pageAtMost,
-    int? minimumRating,
+    double? minimumRating,
+    SearchWindow? window,
+    SearchSort? sort,
     bool? disableFilterForLanguage,
     bool? disableFilterForUploader,
     bool? disableFilterForTags,
@@ -362,6 +395,8 @@ class SearchConfig {
       pageAtLeast: pageAtLeast ?? this.pageAtLeast,
       pageAtMost: pageAtMost ?? this.pageAtMost,
       minimumRating: minimumRating ?? this.minimumRating,
+      window: window ?? this.window,
+      sort: sort ?? this.sort,
       disableFilterForLanguage: disableFilterForLanguage ?? this.disableFilterForLanguage,
       disableFilterForUploader: disableFilterForUploader ?? this.disableFilterForUploader,
       disableFilterForTags: disableFilterForTags ?? this.disableFilterForTags,

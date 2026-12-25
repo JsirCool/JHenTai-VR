@@ -22,8 +22,8 @@ class _SettingThemeColorPageState extends State<SettingThemeColorPage> {
   @override
   Widget build(BuildContext context) {
     ThemeData previewThemeData = selectedBrightness == Brightness.light
-        ? ThemeConfig.theme(styleSetting.lightThemeColor.value, Brightness.light)
-        : ThemeConfig.theme(styleSetting.darkThemeColor.value, Brightness.dark);
+        ? ThemeConfig.theme(styleSetting.lightThemeColor.value, Brightness.light, surface: styleSetting.desktopSurface.value)
+        : ThemeConfig.theme(styleSetting.darkThemeColor.value, Brightness.dark, surface: styleSetting.desktopSurface.value);
 
     return Theme(
       data: previewThemeData,
@@ -73,10 +73,10 @@ class _SettingThemeColorPageState extends State<SettingThemeColorPage> {
 
                     if (selectedBrightness == Brightness.light) {
                       styleSetting.saveLightThemeColor(newColor);
-                      Get.rootController.theme = ThemeConfig.theme(styleSetting.lightThemeColor.value, Brightness.light);
+                      Get.rootController.theme = ThemeConfig.theme(styleSetting.lightThemeColor.value, Brightness.light, surface: styleSetting.desktopSurface.value);
                     } else {
                       styleSetting.saveDarkThemeColor(newColor);
-                      Get.rootController.darkTheme = ThemeConfig.theme(styleSetting.darkThemeColor.value, Brightness.dark);
+                      Get.rootController.darkTheme = ThemeConfig.theme(styleSetting.darkThemeColor.value, Brightness.dark, surface: styleSetting.desktopSurface.value);
                     }
 
                     if (selectedBrightness == styleSetting.currentBrightness()) {

@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:math';
 
 import 'package:collection/collection.dart';
@@ -46,6 +46,8 @@ import '../../utils/route_util.dart';
 import '../../utils/toast_util.dart';
 import '../../widget/auto_mode_interval_dialog.dart';
 import '../../widget/eh_image.dart';
+import '../../widget/vr_work.dart';
+import '../../widget/vr_preload.dart';
 import '../../widget/loading_state_indicator.dart';
 import '../home_page.dart';
 import '../setting/read/setting_read_page.dart';
@@ -141,6 +143,10 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
   @override
   void onReady() {
     super.onReady();
+    if(GetPlatform.isWindows){
+      vrPreload.attach(this,state.readPageInfo.pageCount,()=>state.readPageInfo.currentImageIndex,_vrSource);
+      vrPreload.assetIsLocal=state.readPageInfo.mode!=ReadMode.online;
+    }
 
     /// Retain the gallery's image list for the lifetime of the read page.
     /// The caller (goToReadPage) already ensured [ensureImagesLoaded] so the
@@ -295,6 +301,7 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
 
   @override
   void onClose() {
+    vrPreload.detach(this);
     super.onClose();
 
     WidgetsBinding.instance.removeObserver(this);
@@ -466,6 +473,29 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
     state.parseImageUrlStates[index] = LoadingState.success;
     updateSafely(['$onlineImageId::$index']);
     _prepareNext(index);
+  }
+
+  Future<VrSource?> _vrSource(int index,bool Function() valid) async {
+    if(isClosed || !valid())return null;
+    if(state.readPageInfo.mode==ReadMode.online && state.images[index]==null){
+      if(state.thumbnails[index]==null){
+        if(state.parseImageHrefsStates[index]!=LoadingState.loading) beginToParseImageHref(index);
+        for(int n=0;n<750 && valid() && !isClosed && state.thumbnails[index]==null &&
+            state.parseImageHrefsStates[index]==LoadingState.loading;n++){
+          await Future<void>.delayed(const Duration(milliseconds:40));
+        }
+      }
+      if(!valid() || isClosed || state.thumbnails[index]==null)return null;
+      if(state.images[index]==null && state.parseImageUrlStates[index]!=LoadingState.loading)beginToParseImageUrl(index,false);
+      for(int n=0;n<750 && valid() && !isClosed && state.images[index]==null &&
+          state.parseImageUrlStates[index]==LoadingState.loading;n++){
+        await Future<void>.delayed(const Duration(milliseconds:40));
+      }
+    }
+    if(isClosed || !valid())return null;
+    final image=state.images[index];
+    if(image==null || (state.readPageInfo.mode!=ReadMode.online && image.path==null))return null;
+    return vrImageSource(image);
   }
 
   void _prepareNext(int index) {
@@ -959,6 +989,7 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
       hideSwitchGalleryHint();
     }
 
+    if(index!=state.readPageInfo.currentImageIndex) vrPreload.interact();
     state.readPageInfo.currentImageIndex = index;
     if (index >= 0 && state.readPageInfo.mode == ReadMode.online) {
       scheduleMicrotask(() => _prepareNext(index));

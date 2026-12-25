@@ -9,10 +9,12 @@ import 'package:jhentai/src/service/jh_service.dart';
 import 'package:jhentai/src/service/log.dart';
 
 import '../model/jh_layout.dart';
+import '../config/theme_config.dart';
 
 StyleSetting styleSetting = StyleSetting();
 
 class StyleSetting with JHLifeCircleBeanWithConfigStorage implements JHLifeCircleBean {
+  final desktopSurface=DesktopSurface.neutral.obs;
   Rx<ThemeMode> themeMode = ThemeMode.system.obs;
   Rx<Color> lightThemeColor = UIConfig.defaultLightThemeColor.obs;
   Rx<Color> darkThemeColor = UIConfig.defaultDarkThemeColor.obs;
@@ -92,6 +94,7 @@ class StyleSetting with JHLifeCircleBeanWithConfigStorage implements JHLifeCircl
   void applyBeanConfig(String configString) {
     Map map = jsonDecode(configString);
 
+    desktopSurface.value=DesktopSurface.parse(map['desktopSurface']);
     themeMode.value = ThemeMode.values[map['themeMode']];
     lightThemeColor.value = Color(map['lightThemeColor'] ?? lightThemeColor.value.toARGB32());
     darkThemeColor.value = Color(map['darkThemeColor'] ?? darkThemeColor.value.toARGB32());
@@ -131,6 +134,7 @@ class StyleSetting with JHLifeCircleBeanWithConfigStorage implements JHLifeCircl
   @override
   String toConfigString() {
     return jsonEncode({
+      'desktopSurface':desktopSurface.value.name,
       'themeMode': themeMode.value.index,
       'lightThemeColor': lightThemeColor.value.toARGB32(),
       'darkThemeColor': darkThemeColor.value.toARGB32(),
@@ -156,6 +160,11 @@ class StyleSetting with JHLifeCircleBeanWithConfigStorage implements JHLifeCircl
     ever(themeMode, (_) {
       Get.changeThemeMode(themeMode.value);
     });
+  }
+
+  Future<void> saveDesktopSurface(DesktopSurface value) async {
+    desktopSurface.value=value;
+    await saveBeanConfig();
   }
 
   Future<void> saveThemeMode(ThemeMode themeMode) async {

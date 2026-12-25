@@ -194,6 +194,9 @@ class EHGalleryWaterFlowCard extends StatelessWidget {
   Widget _buildLanguage() => Text(LocaleConsts.language2Abbreviation[gallery.language] ?? '', style: const TextStyle(fontSize: 9));
 
   Widget _buildRatingBar(BuildContext context) {
+    if (gallery.searchLabel != null) {
+      return Text(gallery.searchLabel!, style: const TextStyle(fontSize: 10));
+    }
     return RatingBar.builder(
       unratedColor: UIConfig.galleryRatingStarUnRatedColor(context),
       initialRating: gallery.rating,

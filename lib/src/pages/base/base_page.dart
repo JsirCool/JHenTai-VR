@@ -76,8 +76,7 @@ abstract class BasePage<L extends BasePageLogic, S extends BasePageState> extend
 
   List<Widget> buildAppBarActions() {
     return [
-      if (showJumpButton && state.galleries.isNotEmpty)
-        IconButton(icon: Icon(Icons.send, size: 20), onPressed: logic.handleTapJumpButton),
+      if (showJumpButton && state.galleries.isNotEmpty) IconButton(icon: Icon(Icons.send, size: 20), onPressed: logic.handleTapJumpButton),
       if (showFilterButton) IconButton(icon: const Icon(Icons.filter_alt_outlined, size: 28), onPressed: logic.handleTapFilterButton),
     ];
   }
@@ -87,6 +86,41 @@ abstract class BasePage<L extends BasePageLogic, S extends BasePageState> extend
   }
 
   Widget buildListBody(BuildContext context) {
+    return Column(children: [
+      Obx(() {
+        final scanning = logic.scanPage.value;
+        final total = state.galleries.length;
+        final known = state.galleries.where((g) => g.searchFavorites != null).length;
+        final pending = logic.counting && known < total;
+        if (scanning == 0 && (!logic.rangedSearch && !logic.counting || total == 0)) return const SizedBox.shrink();
+        return Material(
+            color: Theme.of(context).colorScheme.surfaceContainer,
+            child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                child: Row(children: [
+                  Expanded(
+                      child: Text([
+                    if (scanning > 0)
+                      "${'rangeScan'.tr} $scanning / 6"
+                    else if (logic.counting)
+                      "${'countProgress'.tr} $known / $total"
+                    else
+                      "${'scanLoaded'.tr} $total ${'scanItems'.tr}",
+                    if (pending && logic.countsPaused) 'pausedScan'.tr,
+                  ].join(' · '))),
+                  if (scanning == 0 && logic.rangedSearch && state.nextGid != null)
+                    IconButton(tooltip: 'scanMore'.tr, icon: const Icon(Icons.playlist_add), onPressed: () => logic.loadMore()),
+                  if (scanning > 0 || pending && !logic.countsPaused)
+                    TextButton(onPressed: logic.stopScan, child: Text('stopScan'.tr))
+                  else if (pending)
+                    TextButton(onPressed: logic.resumeCounts, child: Text('resumeScan'.tr)),
+                ])));
+      }),
+      Expanded(child: _list(context)),
+    ]);
+  }
+
+  Widget _list(BuildContext context) {
     return GetBuilder<L>(
       id: logic.bodyId,
       global: false,
@@ -125,6 +159,7 @@ abstract class BasePage<L extends BasePageLogic, S extends BasePageState> extend
             log.info('CenterStatusIndicator errorTapCallback => loadMore');
             logic.loadMore();
           },
+          noDataWidget: state.nextGid == null ? null : Text('filteredNext'.tr),
           noDataTapCallback: () {
             log.info('CenterStatusIndicator noDataTapCallback => loadMore');
             logic.loadMore();
@@ -149,13 +184,15 @@ abstract class BasePage<L extends BasePageLogic, S extends BasePageState> extend
           id: logic.loadingStateId,
           global: false,
           init: logic,
-          builder: (_) => LoadingStateIndicator(
-            loadingState: state.loadingState,
-            errorTapCallback: () {
-              log.info('LoadMoreIndicator errorTapCallback => loadMore');
-              logic.loadMore();
-            },
-          ),
+          builder: (_) => logic.rangedSearch && state.nextGid != null && state.loadingState == LoadingState.idle
+              ? Center(child: TextButton(onPressed: () => logic.loadMore(), child: Text('scanMore'.tr)))
+              : LoadingStateIndicator(
+                  loadingState: state.loadingState,
+                  errorTapCallback: () {
+                    log.info('LoadMoreIndicator errorTapCallback => loadMore');
+                    logic.loadMore();
+                  },
+                ),
         ),
       ),
     );
@@ -172,7 +209,7 @@ abstract class BasePage<L extends BasePageLogic, S extends BasePageState> extend
         handleTapCard: logic.handleTapGalleryCard,
         handleLongPressCard: (gallery, position) => logic.handleLongPressCard(context, gallery, position: position),
         handleSecondaryTapCard: (gallery, position) => logic.handleSecondaryTapCard(context, gallery, position: position),
-        handleLoadMore: logic.loadMore,
+        handleLoadMore: logic.rangedSearch ? null : logic.loadMore,
       ),
     );
   }

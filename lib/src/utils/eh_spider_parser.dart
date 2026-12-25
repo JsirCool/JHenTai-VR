@@ -1,3 +1,4 @@
+import 'package:jhentai/src/model/search_results.dart';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:ui';
@@ -1372,6 +1373,31 @@ class EHSpiderParser {
     return double.parse(RegExp(r'Average: (\d+.\d+\d+)').firstMatch(raw)?.group(1) ?? '0');
   }
 
+  static int searchFavoriteCount(Headers headers, dynamic data) {
+    final document = parse(data as String);
+    if (document.querySelector('#favcount') == null) {
+      throw const FormatException('Missing favorite count');
+    }
+    return _parseGalleryDetailsFavoriteCount(document);
+  }
+
+  static Map<int, SearchStats> searchStats(Headers headers, dynamic data) {
+    final body = data is String ? json.decode(data) : data;
+    final stats = <int, SearchStats>{};
+    for (final item in body['gmetadata'] as List) {
+      if (item['gid'] is int) {
+        stats[item['gid']] = (
+          rating: double.tryParse(item['rating'].toString()),
+          pages: int.tryParse(item['filecount'].toString()),
+        );
+      }
+    }
+    if (stats.values.every((value) => value.rating == null && value.pages == null)) {
+      throw const FormatException('Missing gallery metadata');
+    }
+    return stats;
+  }
+
   static int _parseGalleryDetailsFavoriteCount(Document document) {
     String? count = document.querySelector('#favcount')?.text;
     if (count == null || count == 'Never') {
@@ -1379,7 +1405,7 @@ class EHSpiderParser {
     } else if (count == 'Once') {
       return 1;
     } else {
-      return int.parse(count.split(' ')[0]);
+      return int.parse(count.split(' ')[0].replaceAll(',', ''));
     }
   }
 

@@ -66,6 +66,8 @@ struct Capture {
     bool poll(ID3D11Device* gpu,ID3D11DeviceContext* ctx,float aspect){
         auto frame=pool.TryGetNextFrame();
         if(!frame) return false;
+        // Drain at most the other slot after a stall or a grip drag.
+        if(auto latest=pool.TryGetNextFrame()){frame.Close();frame=latest;}
         auto sz=frame.ContentSize();
         if(sz.Width<=0 || sz.Height<=0) return false;
         if(sz.Width!=extent.Width || sz.Height!=extent.Height){

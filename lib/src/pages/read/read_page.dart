@@ -25,6 +25,8 @@ import '../../service/gallery_download/gallery_download_service.dart';
 import '../../setting/keyboard_shortcut_setting.dart';
 import '../../setting/read_setting.dart';
 import '../../utils/route_util.dart';
+import '../../widget/vr_page_turn.dart';
+import '../../widget/vr_preload.dart';
 import '../../utils/screen_size_util.dart';
 import '../../widget/eh_image.dart';
 import '../../widget/eh_keyboard_listener.dart';
@@ -93,8 +95,23 @@ class _ReadPageBodyState extends State<_ReadPageBody> with ScrollStatusListener,
     super.initState();
   }
 
+  VrPageTurn? vrPageTurn;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    vrPageTurn = VrPageTurn(ModalRoute.of(context), () {
+      if (mounted && !logic.isSwitchingGallery && !logic.isClosed) logic.toNext();
+    }, () {
+      if (mounted && !logic.isSwitchingGallery && !logic.isClosed) logic.toPrev();
+    });
+    VrPageTurn.active = vrPageTurn;
+  }
+
   @override
   void dispose() {
+    vrPageTurn?.detach();
+    vrPreload.detach(logic);
     /// Normally [ReadPageLogic] is deleted by GetX when the route is disposed. But the route is kept when switching gallery, delete
     /// it now to make room for the one of the new gallery.
     if (logic.isSwitchingGallery) {

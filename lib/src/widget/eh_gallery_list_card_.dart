@@ -223,6 +223,9 @@ class EHGalleryListCard extends StatelessWidget {
   }
 
   Widget _buildRatingBar(BuildContext context) {
+    if (gallery.searchLabel != null) {
+      return Text(gallery.searchLabel!, style: const TextStyle(fontSize: 13));
+    }
     return RatingBar.builder(
       unratedColor: UIConfig.galleryRatingStarUnRatedColor(context),
       initialRating: gallery.rating,

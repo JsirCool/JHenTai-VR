@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:jhentai/src/config/ui_config.dart';
+import 'package:jhentai/src/config/theme_config.dart';
+import 'package:jhentai/src/extension/get_logic_extension.dart';
 import 'package:jhentai/src/extension/widget_extension.dart';
 import 'package:jhentai/src/setting/style_setting.dart';
 
@@ -20,6 +22,7 @@ class SettingStylePage extends StatelessWidget {
           padding: const EdgeInsets.only(top: 16),
           children: [
             _buildBrightness(),
+            if(GetPlatform.isWindows) _buildSurface(context),
             _buildThemeColor(),
             _buildListMode(),
             if (styleSetting.isInWaterFlowListMode) _buildCrossAxisCountInWaterFallFlow().fadeIn(),
@@ -48,6 +51,34 @@ class SettingStylePage extends StatelessWidget {
           DropdownMenuItem(child: Text('dark'.tr), value: ThemeMode.dark),
           DropdownMenuItem(child: Text('followSystem'.tr), value: ThemeMode.system),
         ],
+      ),
+    );
+  }
+
+  Widget _buildSurface(BuildContext context) {
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return ListTile(
+      title: Text(zh ? '界面底色' : 'Background palette'),
+      subtitle: Text(zh ? '深色模式使用深色底，浅色模式使用同色系浅底' : 'Adapts to light and dark modes'),
+      trailing: DropdownButton<DesktopSurface>(
+        value: styleSetting.desktopSurface.value,
+        items: [
+          for (final p in DesktopSurface.values)
+            DropdownMenuItem(value: p, child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Container(width: 20, height: 20, decoration: BoxDecoration(shape: BoxShape.circle,
+                color: Color(dark ? p.dark : p.light), border: Border.all(color: Theme.of(context).colorScheme.outline))),
+              const SizedBox(width: 10),
+              Text(zh ? p.zh : p.en),
+            ])),
+        ],
+        onChanged: (value) async {
+          if (value == null) return;
+          await styleSetting.saveDesktopSurface(value);
+          Get.rootController.theme = ThemeConfig.theme(styleSetting.lightThemeColor.value, Brightness.light, surface: value);
+          Get.rootController.darkTheme = ThemeConfig.theme(styleSetting.darkThemeColor.value, Brightness.dark, surface: value);
+          Get.rootController.updateSafely();
+        },
       ),
     );
   }
